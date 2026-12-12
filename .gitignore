@@ -1,0 +1,11 @@
+# Nunca subir la clave de API a GitHub
+.env
+
+# Archivos generados
+informe_*.md
+informe_*.json
+informe_*.html
+
+# Python
+__pycache__/
+*.pyc
