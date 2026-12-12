@@ -11,8 +11,26 @@
 import os
 import json
 import urllib.request
+import urllib.error
 
 from analisis import identificar_tipo, evaluar_hallazgos, severidad_global
+
+
+def _pedir(url, cuerpo, headers):
+    """Hace la peticion HTTP y devuelve el JSON. Si la API responde con un
+    error (4xx/5xx), lee el cuerpo y lo muestra para saber QUE paso de verdad."""
+    req = urllib.request.Request(url, data=cuerpo, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        detalle = e.read().decode("utf-8", "replace")
+        try:
+            j = json.loads(detalle)
+            msg = j.get("error", {}).get("message", detalle)
+        except Exception:
+            msg = detalle
+        raise RuntimeError(f"la API respondio {e.code}: {msg[:300]}")
 
 
 def _cargar_env(ruta=".env"):
@@ -60,16 +78,20 @@ def _prompt(resumen):
 def _anthropic(clave, modelo, prompt):
     cuerpo = json.dumps({
         "model": modelo,
-        "max_tokens": 800,
+        "max_tokens": 2000,
         "messages": [{"role": "user", "content": prompt}],
     }).encode()
-    req = urllib.request.Request(
-        "https://api.anthropic.com/v1/messages", data=cuerpo,
-        headers={"x-api-key": clave, "anthropic-version": "2023-06-01",
-                 "content-type": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        resp = json.loads(r.read())
-    return resp["content"][0]["text"]
+    resp = _pedir(
+        "https://api.anthropic.com/v1/messages", cuerpo,
+        {"x-api-key": clave, "anthropic-version": "2023-06-01",
+         "content-type": "application/json"})
+    # La respuesta trae una lista de bloques; juntamos TODOS los de texto
+    # (si viniera partida en varios, asi no se corta).
+    texto = "".join(b.get("text", "") for b in resp.get("content", [])
+                    if b.get("type") == "text")
+    if texto.strip():
+        return texto
+    raise RuntimeError("la API no devolvio texto. Respuesta: " + json.dumps(resp)[:300])
 
 
 def _openai(clave, modelo, prompt):
@@ -77,13 +99,14 @@ def _openai(clave, modelo, prompt):
         "model": modelo,
         "messages": [{"role": "user", "content": prompt}],
     }).encode()
-    req = urllib.request.Request(
-        "https://api.openai.com/v1/chat/completions", data=cuerpo,
-        headers={"Authorization": "Bearer " + clave,
-                 "content-type": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        resp = json.loads(r.read())
-    return resp["choices"][0]["message"]["content"]
+    resp = _pedir(
+        "https://api.openai.com/v1/chat/completions", cuerpo,
+        {"Authorization": "Bearer " + clave,
+         "content-type": "application/json"})
+    opciones = resp.get("choices", [])
+    if opciones and opciones[0].get("message", {}).get("content"):
+        return opciones[0]["message"]["content"]
+    raise RuntimeError("la API no devolvio texto. Respuesta: " + json.dumps(resp)[:300])
 
 
 def analizar_con_ia(datos):

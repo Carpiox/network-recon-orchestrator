@@ -190,4 +190,3 @@ Este proyecto está pensado para crecer. Siguientes pasos naturales:
 ---
 
 *Parte de mi laboratorio de ciberseguridad. Todo sobre redes propias y aisladas.*
-"# network-recon-orchestrator" 
