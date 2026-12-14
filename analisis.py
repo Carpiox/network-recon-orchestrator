@@ -30,13 +30,50 @@ FIRMAS = {
 
 SERVICIOS_LOGIN = {21: "ftp", 22: "ssh", 23: "telnet"}
 
+# Pistas por FABRICANTE (sale de la MAC cuando escaneas con sudo). Cuando los
+# puertos no cantan claro que aparato es, el fabricante suele delatarlo.
+PISTAS_FABRICANTE = [
+    ("netvue", "Camara IP (Netvue)"),
+    ("hangzhou hikvision", "Camara IP (Hikvision)"),
+    ("dahua", "Camara IP (Dahua)"),
+    ("reolink", "Camara IP (Reolink)"),
+    ("shenzhen bilian", "Dispositivo IoT (modulo WiFi Bilian)"),
+    ("tuya", "Dispositivo IoT (Tuya)"),
+    ("espressif", "Dispositivo IoT (ESP/Espressif)"),
+    ("sonoff", "Dispositivo IoT (Sonoff)"),
+    ("raspberry", "Raspberry Pi"),
+    ("amazon", "Dispositivo Amazon (Echo/Fire)"),
+    ("google", "Dispositivo Google (Nest/Chromecast)"),
+    ("xiaomi", "Dispositivo Xiaomi"),
+    ("sonos", "Altavoz Sonos"),
+    ("tp-link", "Equipo de red (TP-Link)"),
+    ("avm", "Router (AVM/FRITZ!Box)"),
+    ("apple", "Dispositivo Apple"),
+    ("samsung", "Dispositivo Samsung"),
+    ("hon hai", "Dispositivo (Foxconn)"),
+]
+
 
 def es_camara(puertos):
     return any(p["puerto"] in (554, 8554) for p in puertos)
 
 
-def identificar_tipo(puertos):
+def identificar_por_fabricante(vendor):
+    """Devuelve una etiqueta de aparato segun el fabricante de la MAC, o None."""
+    if not vendor:
+        return None
+    v = vendor.lower()
+    for clave, etiqueta in PISTAS_FABRICANTE:
+        if clave in v:
+            return etiqueta
+    return None
+
+
+def identificar_tipo(puertos, vendor=None):
+    """Que tipo de aparato es. Primero mira puertos que cantan claro; si no,
+    tira del fabricante (MAC); si tampoco, se queda en algo generico."""
     nums = {p["puerto"] for p in puertos}
+    # Señales FUERTES por puerto (mandan sobre el fabricante)
     if nums & {554, 8554}:
         return "Camara IP"
     if nums & {9100, 631, 515}:
@@ -47,6 +84,10 @@ def identificar_tipo(puertos):
         return "Equipo Windows / NAS"
     if nums & {3306, 5432}:
         return "Servidor de base de datos"
+    # Señales DEBILES: aqui el fabricante de la MAC ayuda muchisimo
+    por_fab = identificar_por_fabricante(vendor)
+    if por_fab:
+        return por_fab
     if nums & {80, 443, 8080}:
         return "Equipo con panel web"
     if nums & {22, 23}:
@@ -162,6 +203,25 @@ def severidad_global(hallazgos):
     if niveles:
         return "BAJO"
     return "OK"
+
+
+# Penalizacion que resta cada hallazgo a la nota de seguridad (sobre 100).
+PESO_RIESGO = {"ALTO": 40, "MEDIO": 15, "BAJO": 5, "INFO": 2, "OK": 0}
+
+
+def puntuar_host(host):
+    """Nota de seguridad de UN aparato (100 = impecable, 0 = fatal)."""
+    hallazgos = evaluar_hallazgos(host)
+    penalizacion = sum(PESO_RIESGO.get(sev, 0) for sev, _, _ in hallazgos)
+    return max(0, 100 - penalizacion)
+
+
+def puntuar_red(datos):
+    """Nota media de seguridad de toda la red."""
+    hosts = datos.get("hosts", [])
+    if not hosts:
+        return 100
+    return round(sum(puntuar_host(h) for h in hosts) / len(hosts))
 
 
 def sugerencias_manuales(host):

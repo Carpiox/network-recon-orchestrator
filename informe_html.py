@@ -2,14 +2,26 @@
 #  INFORME HTML: genera una pagina .html que abres en el navegador.
 #  Es un archivo autonomo (HTML + CSS dentro): doble clic y se ve. Sin servidor.
 # ---------------------------------------------------------------------------
+import math
 from datetime import datetime
 from config import PROPIETARIO, PROYECTO, MARCA
 from analisis import (identificar_tipo, evaluar_hallazgos, severidad_global,
-                      sugerencias_manuales, extra_notas)
+                      sugerencias_manuales, extra_notas, puntuar_host, puntuar_red)
 
 # Color de cada nivel de riesgo
 COLOR = {"ALTO": "#e5484d", "MEDIO": "#f5a623", "BAJO": "#3b82f6",
          "INFO": "#8b8b8b", "OK": "#30a46c"}
+
+
+def _color_nota(nota):
+    """Color segun la nota de seguridad (verde alto, rojo bajo)."""
+    if nota >= 85:
+        return COLOR["OK"]
+    if nota >= 60:
+        return COLOR["BAJO"]
+    if nota >= 40:
+        return COLOR["MEDIO"]
+    return COLOR["ALTO"]
 
 
 def _esc(texto):
@@ -20,19 +32,28 @@ def _esc(texto):
 
 def _tarjeta_host(host):
     ip = _esc(host["objetivo"])
-    puertos = host["recon"].get("puertos", [])
-    so = host["recon"].get("so")
+    recon = host["recon"]
+    puertos = recon.get("puertos", [])
+    so = recon.get("so")
+    vendor = recon.get("vendor")
+    mac = recon.get("mac")
     hallazgos = evaluar_hallazgos(host)
     riesgo = severidad_global(hallazgos)
     color = COLOR.get(riesgo, "#8b8b8b")
-    tipo = _esc(identificar_tipo(puertos))
+    tipo = _esc(identificar_tipo(puertos, vendor))
+    nota = puntuar_host(host)
+    cnota = _color_nota(nota)
 
     h = []
     h.append(f'<div class="card" style="border-left:6px solid {color}">')
     h.append(f'  <div class="card-head">')
     h.append(f'    <h3>{ip} <span class="tipo">{tipo}</span></h3>')
+    h.append(f'    <span class="nota" style="background:{cnota}">{nota}/100</span>')
     h.append(f'    <span class="badge" style="background:{color}">{riesgo}</span>')
     h.append(f'  </div>')
+    if mac:
+        fab = f" &middot; {_esc(vendor)}" if vendor else ""
+        h.append(f'  <p class="so">MAC: {_esc(mac)}{fab}</p>')
     if so:
         h.append(f'  <p class="so">Sistema operativo estimado: {_esc(so)}</p>')
 
@@ -74,9 +95,87 @@ def _tarjeta_host(host):
     return "\n".join(h)
 
 
-def generar_informe_html(red, datos, analisis_ia=None):
+def _mapa_svg(red, hosts):
+    """Dibuja un mapa simple de la red: la red en el centro y cada aparato
+    alrededor, coloreado por su riesgo. SVG puro, sin librerias ni internet."""
+    if not hosts:
+        return ""
+    W, H = 860, 440
+    cx, cy = W // 2, H // 2
+    R = 160
+    n = len(hosts)
+    s = [f'<svg viewBox="0 0 {W} {H}" width="100%" style="max-width:860px">']
+    # lineas del centro a cada aparato
+    posiciones = []
+    for i, hst in enumerate(hosts):
+        ang = 2 * math.pi * i / n - math.pi / 2
+        x = cx + R * math.cos(ang)
+        y = cy + R * math.sin(ang)
+        posiciones.append((x, y, hst))
+        s.append(f'<line x1="{cx}" y1="{cy}" x2="{x:.0f}" y2="{y:.0f}" '
+                 'stroke="#2a2f3a" stroke-width="2"/>')
+    # nodo central (la red / el router)
+    s.append(f'<circle cx="{cx}" cy="{cy}" r="34" fill="#394150" stroke="#555c6b" stroke-width="2"/>')
+    s.append(f'<text x="{cx}" y="{cy-2}" text-anchor="middle" fill="#fff" '
+             'font-size="12" font-weight="700">RED</text>')
+    s.append(f'<text x="{cx}" y="{cy+13}" text-anchor="middle" fill="#cfd3d8" '
+             f'font-size="10">{_esc(red)}</text>')
+    # nodos de cada aparato
+    for x, y, hst in posiciones:
+        riesgo = severidad_global(evaluar_hallazgos(hst))
+        color = COLOR.get(riesgo, "#8b8b8b")
+        ultimo = _esc(hst["objetivo"].split(".")[-1])
+        tipo = _esc(identificar_tipo(hst["recon"].get("puertos", []),
+                                     hst["recon"].get("vendor")))
+        s.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="22" fill="{color}" '
+                 'stroke="#0f1115" stroke-width="2"/>')
+        s.append(f'<text x="{x:.0f}" y="{y+4:.0f}" text-anchor="middle" fill="#fff" '
+                 f'font-size="12" font-weight="700">.{ultimo}</text>')
+        # etiqueta del tipo, un poco mas lejos del centro
+        ty = y - 32 if y < cy else y + 40
+        s.append(f'<text x="{x:.0f}" y="{ty:.0f}" text-anchor="middle" fill="#9aa0a6" '
+                 f'font-size="10">{tipo}</text>')
+    s.append('</svg>')
+    return "\n".join(s)
+
+
+def _seccion_cambios(cambios):
+    """Tarjeta que resume que ha cambiado desde el barrido anterior."""
+    if not cambios:
+        return ("<div class='card' style='border-left:6px solid #394150'>"
+                "<h3>Cambios desde el ultimo barrido</h3>"
+                "<p class='so'>Es el primer barrido de esta red: no hay con que comparar todavia.</p>"
+                "</div>")
+    if not cambios.get("hay_cambios"):
+        return ("<div class='card' style='border-left:6px solid #30a46c'>"
+                "<h3>Cambios desde el ultimo barrido</h3>"
+                "<p class='so'>Sin cambios: la red esta igual que la ultima vez.</p></div>")
+
+    L = ["<div class='card' style='border-left:6px solid #f5a623'>",
+         "  <h3>Cambios desde el ultimo barrido</h3><ul class='hallazgos'>"]
+    for ip in cambios["nuevos"]:
+        L.append(f"    <li><span class='sev' style='background:{COLOR['MEDIO']}'>NUEVO</span> "
+                 f"Aparato nuevo en la red: {_esc(ip)}</li>")
+    for ip in cambios["desaparecidos"]:
+        L.append(f"    <li><span class='sev' style='background:#394150'>SE FUE</span> "
+                 f"Aparato que ya no esta: {_esc(ip)}</li>")
+    for ip, c in cambios["cambios_puerto"].items():
+        if c["abiertos"]:
+            ps = ", ".join(str(p) for p in c["abiertos"])
+            L.append(f"    <li><span class='sev' style='background:{COLOR['ALTO']}'>+PUERTO</span> "
+                     f"{_esc(ip)} tiene puertos NUEVOS abiertos: {ps}</li>")
+        if c["cerrados"]:
+            ps = ", ".join(str(p) for p in c["cerrados"])
+            L.append(f"    <li><span class='sev' style='background:{COLOR['OK']}'>-PUERTO</span> "
+                     f"{_esc(ip)} ha cerrado: {ps}</li>")
+    L.append("  </ul></div>")
+    return "\n".join(L)
+
+
+def generar_informe_html(red, datos, analisis_ia=None, cambios=None):
     fecha = datetime.now().strftime("%Y-%m-%d %H:%M")
     hosts = datos.get("hosts", [])
+    nota_red = puntuar_red(datos)
 
     # contar riesgos
     cuenta = {"ALTO": 0, "MEDIO": 0, "BAJO": 0, "OK": 0}
@@ -96,6 +195,7 @@ def generar_informe_html(red, datos, analisis_ia=None):
     .card-head h3{margin:0;font-size:18px}
     .tipo{color:#9aa0a6;font-weight:400;font-size:14px}
     .badge{color:#fff;padding:3px 12px;border-radius:999px;font-size:13px;font-weight:700}
+    .nota{color:#fff;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;margin-left:auto;margin-right:8px}
     .so{color:#9aa0a6;font-size:13px;margin:6px 0 10px}
     table{width:100%;border-collapse:collapse;margin:8px 0;font-size:14px}
     th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #262a33}
@@ -123,11 +223,21 @@ def generar_informe_html(red, datos, analisis_ia=None):
     H.append("</header>")
 
     H.append("<div class='contadores'>")
+    H.append(f"<span class='pill' style='background:{_color_nota(nota_red)}'>Seguridad: {nota_red}/100</span>")
     H.append(f"<span class='pill' style='background:#394150'>Equipos: {len(hosts)}</span>")
     H.append(f"<span class='pill' style='background:{COLOR['ALTO']}'>Alto: {cuenta['ALTO']}</span>")
     H.append(f"<span class='pill' style='background:{COLOR['MEDIO']}'>Medio: {cuenta['MEDIO']}</span>")
     H.append(f"<span class='pill' style='background:{COLOR['OK']}'>OK: {cuenta['OK']}</span>")
     H.append("</div>")
+
+    # Mapa de la red (solo si hay equipos)
+    if hosts:
+        H.append("<div class='card'><h3>Mapa de la red</h3>")
+        H.append(_mapa_svg(red, hosts))
+        H.append("</div>")
+
+    # Que ha cambiado desde el barrido anterior
+    H.append(_seccion_cambios(cambios))
 
     if analisis_ia:
         cuerpo = _esc(analisis_ia).replace("\n", "<br>")

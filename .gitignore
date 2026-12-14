@@ -5,6 +5,10 @@
 informe_*.md
 informe_*.json
 informe_*.html
+informe_*.csv
+
+# Historial de barridos (datos de tu red; no subir)
+historial/
 
 # Python
 __pycache__/

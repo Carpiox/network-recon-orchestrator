@@ -48,3 +48,9 @@ ESCANEO_PROFUNDO = False
 PUERTOS_PROFUNDO = ["-p-"]            # todos los puertos TCP
 SCRIPTS_PROFUNDO = "default,safe"     # NUNCA intrusive/dos/exploit
 NMAP_TIMEOUT_PROFUNDO = 1800          # el profundo tarda mas: 30 min por aparato
+
+# -------------------------- Historial --------------------------------------
+#  Carpeta donde se guardan los barridos para poder COMPARAR con los
+#  anteriores (detectar aparatos y puertos nuevos). No la subas a GitHub:
+#  el .gitignore ya la excluye.
+HISTORIAL_DIR = "historial"

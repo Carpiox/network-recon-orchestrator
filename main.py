@@ -20,6 +20,9 @@ from orquestador import orquestar_red
 from informe import generar_informe_red
 from informe_html import generar_informe_html
 from ia import analizar_con_ia
+from historico import cargar_anterior, guardar, comparar
+from exportar import exportar_csv
+from notificaciones import notificar_telegram
 
 
 def banner():
@@ -47,8 +50,17 @@ def main():
     # El guardarrail: si la red no esta dentro de las tuyas, aqui se corta todo.
     exigir_autorizacion_red(red)
 
+    # Cargamos el barrido ANTERIOR (si lo hay) ANTES de barrer, para comparar.
+    anterior = cargar_anterior(red)
+
     print(f"[>] Barriendo {red} para descubrir equipos ...")
     datos = orquestar_red(red, profundo=profundo)
+
+    # Comparamos con el barrido anterior y guardamos este en el historial.
+    cambios = comparar(anterior, datos)
+    guardar(red, datos)
+    if cambios and cambios.get("hay_cambios"):
+        print("[i] Se han detectado CAMBIOS respecto al barrido anterior.")
 
     # Analisis con IA (opcional: solo si has configurado tu API en .env)
     ia_texto = analizar_con_ia(datos)
@@ -56,7 +68,7 @@ def main():
         print("[i] Analisis con IA generado.")
 
     # Informe en Markdown (para leer y para el portafolio)
-    informe = generar_informe_red(red, datos, ia_texto)
+    informe = generar_informe_red(red, datos, ia_texto, cambios)
     base = "informe_red_" + red.replace("/", "_").replace(".", "_")
     with open(base + ".md", "w", encoding="utf-8") as f:
         f.write(informe)
@@ -65,12 +77,20 @@ def main():
         json.dump(datos, f, indent=2, ensure_ascii=False)
     # Informe visual en HTML (abrelo en el navegador con doble clic)
     with open(base + ".html", "w", encoding="utf-8") as f:
-        f.write(generar_informe_html(red, datos, ia_texto))
+        f.write(generar_informe_html(red, datos, ia_texto, cambios))
+    # Export a CSV (para Excel/LibreOffice u otras herramientas)
+    exportar_csv(base + ".csv", datos)
+
+    # Aviso opcional por Telegram (solo si lo configuraste en .env y hay cambios)
+    estado = notificar_telegram(red, cambios)
+    if estado:
+        print(f"[i] Telegram: {estado}")
 
     print("\n" + informe)
     print(f"\n[OK] Informe (texto):   {base}.md")
     print(f"[OK] Datos (JSON):      {base}.json")
     print(f"[OK] Informe (web):     {base}.html   <- abrelo en el navegador")
+    print(f"[OK] Datos (CSV):       {base}.csv")
 
 
 if __name__ == "__main__":

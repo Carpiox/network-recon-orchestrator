@@ -89,11 +89,19 @@ def _parsear_nmap_xml(xml_texto):
     try:
         raiz = ET.fromstring(xml_texto)
     except ET.ParseError:
-        return {"error": "no se pudo leer la salida de nmap", "puertos": [], "so": None}
+        return {"error": "no se pudo leer la salida de nmap", "puertos": [], "so": None,
+                "mac": None, "vendor": None}
 
     puertos = []
     so = None
+    mac = None
+    vendor = None
     for host in raiz.findall("host"):
+        # MAC y fabricante (solo aparece si ejecutas nmap con sudo en tu red local)
+        for a in host.findall("address"):
+            if a.get("addrtype") == "mac":
+                mac = a.get("addr")
+                vendor = a.get("vendor")
         osmatch = host.find("./os/osmatch")
         if osmatch is not None:
             so = osmatch.get("name")
@@ -113,7 +121,7 @@ def _parsear_nmap_xml(xml_texto):
                 "version": (servicio.get("version") if servicio is not None else "") or "",
                 "scripts": scripts,   # resultados de los scripts NSE de ESE puerto
             })
-    return {"puertos": puertos, "so": so}
+    return {"puertos": puertos, "so": so, "mac": mac, "vendor": vendor}
 
 
 def buscar_exploits(termino):

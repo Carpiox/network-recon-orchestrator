@@ -4,17 +4,44 @@
 from datetime import datetime
 from config import PROPIETARIO, PROYECTO, MARCA
 from analisis import (identificar_tipo, evaluar_hallazgos, severidad_global,
-                      sugerencias_manuales, extra_notas)
+                      sugerencias_manuales, extra_notas, puntuar_host, puntuar_red)
+
+
+def _seccion_cambios(cambios):
+    """Resumen en Markdown de lo que ha cambiado desde el barrido anterior."""
+    L = ["## Cambios desde el ultimo barrido", ""]
+    if not cambios:
+        L.append("Es el primer barrido de esta red: no hay con que comparar todavia.")
+        return "\n".join(L)
+    if not cambios.get("hay_cambios"):
+        L.append("Sin cambios: la red esta igual que la ultima vez.")
+        return "\n".join(L)
+    for ip in cambios["nuevos"]:
+        L.append(f"- **NUEVO** aparato en la red: {ip}")
+    for ip in cambios["desaparecidos"]:
+        L.append(f"- **SE FUE** aparato que ya no esta: {ip}")
+    for ip, c in cambios["cambios_puerto"].items():
+        if c["abiertos"]:
+            L.append(f"- **+PUERTO** {ip} abrio: {', '.join(str(p) for p in c['abiertos'])}")
+        if c["cerrados"]:
+            L.append(f"- **-PUERTO** {ip} cerro: {', '.join(str(p) for p in c['cerrados'])}")
+    return "\n".join(L)
 
 
 def _detalle_host(host):
     L = []
     ip = host["objetivo"]
-    puertos = host["recon"].get("puertos", [])
-    so = host["recon"].get("so")
+    recon = host["recon"]
+    puertos = recon.get("puertos", [])
+    so = recon.get("so")
+    vendor = recon.get("vendor")
+    mac = recon.get("mac")
     hallazgos = evaluar_hallazgos(host)
 
-    L.append(f"### {ip} — {identificar_tipo(puertos)}  (riesgo: {severidad_global(hallazgos)})")
+    L.append(f"### {ip} — {identificar_tipo(puertos, vendor)}  "
+             f"(riesgo: {severidad_global(hallazgos)} · nota: {puntuar_host(host)}/100)")
+    if mac:
+        L.append(f"*MAC:* {mac}" + (f" ({vendor})" if vendor else ""))
     if so:
         L.append(f"*Sistema operativo estimado:* {so}")
     L.append("")
@@ -56,7 +83,7 @@ def _detalle_host(host):
     return "\n".join(L)
 
 
-def generar_informe_red(red, datos, analisis_ia=None):
+def generar_informe_red(red, datos, analisis_ia=None, cambios=None):
     fecha = datetime.now().strftime("%Y-%m-%d %H:%M")
     L = []
     L.append(f"# Informe de reconocimiento de red — {red}")
@@ -78,7 +105,11 @@ def generar_informe_red(red, datos, analisis_ia=None):
         L.append("No se encontro ningun equipo vivo en la red.")
         return "\n".join(L)
 
-    L.append(f"Equipos vivos encontrados: **{len(hosts)}**")
+    L.append(f"- Equipos vivos encontrados: **{len(hosts)}**")
+    L.append(f"- Nota de seguridad de la red: **{puntuar_red(datos)}/100**")
+    L.append("")
+
+    L.append(_seccion_cambios(cambios))
     L.append("")
 
     if analisis_ia:
@@ -86,14 +117,14 @@ def generar_informe_red(red, datos, analisis_ia=None):
         L.append("")
         L.append(analisis_ia)
         L.append("")
-    L.append("| IP | Tipo | Puertos abiertos | Riesgo |")
-    L.append("| --- | --- | --- | --- |")
+    L.append("| IP | Tipo | Puertos abiertos | Riesgo | Nota |")
+    L.append("| --- | --- | --- | --- | --- |")
     for h in hosts:
         puertos = h["recon"].get("puertos", [])
         nums = ", ".join(str(p["puerto"]) for p in puertos) or "ninguno"
-        tipo = identificar_tipo(puertos)
+        tipo = identificar_tipo(puertos, h["recon"].get("vendor"))
         riesgo = severidad_global(evaluar_hallazgos(h))
-        L.append(f"| {h['objetivo']} | {tipo} | {nums} | {riesgo} |")
+        L.append(f"| {h['objetivo']} | {tipo} | {nums} | {riesgo} | {puntuar_host(h)}/100 |")
     L.append("")
     L.append("---")
     L.append("")

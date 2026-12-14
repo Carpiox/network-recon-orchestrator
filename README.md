@@ -2,12 +2,23 @@
 
 **Aplicación de Carpio · Designed by Carpio**
 
-Proyecto personal de **Carpio** para aprender ciberseguridad.
+Soy desarrollador web y me metí en la ciberseguridad montando mi propio laboratorio
+en casa. Este proyecto nació de una pregunta simple: *"¿qué hay realmente conectado a
+mi red y cómo de seguro está?"*. En vez de tirar de una herramienta ya hecha, quise
+construir la mía para entender de verdad lo que pasa por debajo.
 
-Barre **toda una red propia** (tu laboratorio), descubre qué aparatos hay vivos,
-escanea cada uno, identifica cuáles parecen **cámaras**, detecta qué tienen abierto,
-evalúa el **riesgo** de cada aparato y genera un **informe**. Todo de forma
-**defensiva y autorizada**: mira e informa, no ataca.
+**Qué hace, en una frase:** barre una red propia, descubre los aparatos que hay vivos,
+mira qué tienen abierto, deduce qué son (por sus puertos y por el fabricante de la MAC),
+les pone una **nota de seguridad de 0 a 100**, compara con el barrido anterior para
+avisar de cambios, y lo deja todo en un informe que se lee de un vistazo.
+
+Es una herramienta **defensiva**: mira e informa, no ataca. Pensada para auditar tu
+propia red y aprender cómo funcionan el reconocimiento y la seguridad de redes desde
+los cimientos.
+
+> **Qué incluye:** identificación de aparatos por fabricante (MAC), nota de seguridad,
+> histórico con detección de cambios, mapa de la red, informes en 4 formatos
+> (texto, web, JSON y CSV), análisis opcional con IA y avisos opcionales por Telegram.
 
 ---
 
@@ -24,10 +35,12 @@ evalúa el **riesgo** de cada aparato y genera un **informe**. Todo de forma
 ```
   1. DESCUBRIR   ->  barre la red y encuentra las IPs vivas        (nmap -sn)
   2. ESCANEAR    ->  por cada IP, mira puertos, servicios, versiones (nmap -sV)
-  3. IDENTIFICAR ->  deduce qué es cada aparato (¿cámara? ¿router? ¿NAS?)
-  4. EVALUAR     ->  marca hallazgos de seguridad y nivel de riesgo
+  3. IDENTIFICAR ->  deduce qué es cada aparato (puertos + fabricante de la MAC)
+  4. EVALUAR     ->  marca hallazgos, nivel de riesgo y una nota de 0 a 100
   5. CONSULTAR   ->  busca si las versiones tienen exploits conocidos (searchsploit)
-  6. INFORMAR    ->  genera un informe .md y los datos en .json
+  6. COMPARAR    ->  mira el barrido anterior y detecta qué ha cambiado
+  7. INFORMAR    ->  genera informe .md, .html (con mapa), .json y .csv
+  8. AVISAR      ->  (opcional) te avisa por Telegram si hay cambios
 ```
 
 ## Qué fallos y aparatos detecta
@@ -57,10 +70,15 @@ y siempre contra un aparato concreto. (El porqué, más abajo.)
 | --- | --- |
 | `config.py` | Tu configuración. **Lo único que necesitas editar** (tu nombre y tus redes). |
 | `guardarrailes.py` | La valla: solo deja escanear redes que estén en tu lista. |
-| `herramientas.py` | Envoltorios sobre nmap y searchsploit. |
-| `analisis.py` | La "inteligencia": identifica el tipo, los hallazgos y el riesgo. |
-| `orquestador.py` | El director: encadena descubrir → escanear → consultar. |
+| `herramientas.py` | Envoltorios sobre nmap y searchsploit (puertos, versiones, MAC). |
+| `analisis.py` | La "inteligencia": tipo de aparato, hallazgos, riesgo y nota. |
+| `historico.py` | Guarda cada barrido y lo compara con el anterior (detecta cambios). |
+| `exportar.py` | Vuelca el barrido a CSV. |
 | `informe.py` | Genera el informe en Markdown. |
+| `informe_html.py` | Genera el informe web (.html) con mapa de red y nota. |
+| `ia.py` | Capa opcional de análisis con IA (Claude/OpenAI). |
+| `notificaciones.py` | Avisos opcionales por Telegram cuando hay cambios. |
+| `orquestador.py` | El director: encadena descubrir → escanear → consultar. |
 | `main.py` | El punto de entrada: **esto es lo que ejecutas**. |
 
 ---
@@ -76,21 +94,21 @@ Kali es tu máquina atacante (la que ya montaste). Dentro de Kali:
    ```
    (`python3` ya viene en Kali; `nmap` y `exploitdb` dan nmap y searchsploit.)
 
-2. **Copia el proyecto a Kali.** Descomprime la carpeta `orquestador-recon` dentro
-   de tu Kali, por ejemplo en tu carpeta personal. Si lo tienes en un zip:
+2. **Clona el proyecto** (lo más cómodo si está en GitHub):
+   ```
+   git clone https://github.com/Carpiox/orquestador-recon.git
+   cd orquestador-recon
+   ```
+   Si lo tienes en un zip en vez de en GitHub, descomprímelo y entra en la carpeta:
    ```
    unzip orquestador-recon.zip
-   ```
-
-3. **Entra en la carpeta:**
-   ```
    cd orquestador-recon
    ```
 
-4. **Revisa `config.py`:** tu nombre ya está puesto y la red autorizada es
+3. **Revisa `config.py`:** tu nombre ya está puesto y la red autorizada es
    `192.168.56.0/24` (tu laboratorio). Si tu red es otra, cámbiala ahí.
 
-5. **Ejecútalo:**
+4. **Ejecútalo:**
    ```
    python3 main.py
    ```
@@ -99,7 +117,10 @@ Kali es tu máquina atacante (la que ya montaste). Dentro de Kali:
    python3 main.py 192.168.56.0/24
    ```
 
-Verás el informe en pantalla y guardado en `informe_red_...md`, `...json` y `...html`.
+Verás el informe en pantalla y guardado en cuatro formatos: `informe_red_...md`
+(texto), `...html` (web, con mapa de red y nota), `...json` (datos en crudo) y
+`...csv` (para Excel/LibreOffice). Además, cada barrido se guarda en la carpeta
+`historial/` para poder compararlo con el siguiente.
 
 ### Modo profundo
 
@@ -126,6 +147,20 @@ Es más lento (puede tardar minutos por aparato). También puedes dejarlo fijo e
 > `intrusive`, `dos` o `exploit`, que sí pueden colgar un cacharro frágil. Este
 > proyecto usa **a propósito** solo `default` y `safe`, para que puedas pasarlo por
 > tu red sin miedo a dejar pillada una cámara.
+
+---
+
+## Histórico y avisos de cambios
+
+Cada vez que lanzas un barrido, el programa lo guarda y lo **compara con el anterior**
+de esa misma red. En el informe verás una sección *"Cambios desde el último barrido"*
+que te dice si ha aparecido un **aparato nuevo**, si alguno ha **abierto un puerto**
+nuevo o si ha desaparecido. Así el proyecto pasa de ser una foto suelta a **vigilar**
+tu red.
+
+Si quieres que te **avise por Telegram** cuando haya cambios (sin estar pendiente),
+rellena `TELEGRAM_TOKEN` y `TELEGRAM_CHAT_ID` en tu `.env` (el `.env.ejemplo` explica
+cómo sacarlos). Si los dejas vacíos, no pasa nada: simplemente no envía avisos.
 
 ---
 
@@ -177,15 +212,22 @@ practicando el login a mano contra tus propios objetivos, como ya sabes hacer.
 
 ## Ideas para ampliarlo (hoja de ruta para tu portafolio)
 
-Este proyecto está pensado para crecer. Siguientes pasos naturales:
+Ya hecho en esta versión final:
 
-- ✅ **Modo profundo de detección:** todos los puertos TCP + más scripts `safe` + SO. *(hecho)*
+- ✅ **Modo profundo de detección:** todos los puertos TCP + más scripts `safe` + SO.
+- ✅ **Fingerprint por fabricante:** usa la MAC para identificar el aparato (cámara, router, IoT...).
+- ✅ **Nota de seguridad** (0-100) por aparato y de la red entera.
+- ✅ **Histórico y comparación:** detecta aparatos y puertos nuevos respecto al barrido anterior.
+- ✅ **Mapa de red** en el informe HTML.
+- ✅ **Export a CSV** además de JSON/MD/HTML.
+- ✅ **Avisos por Telegram** (opcional) cuando hay cambios.
+
+Siguientes pasos para seguir creciendo:
+
 - **Escaneo UDP:** añadir `-sU` sobre los puertos UDP más comunes (DNS, SNMP, etc.).
-- **Más huellas de aparatos:** reconocer modelos/marcas concretas de cámara.
-- **Histórico:** guardar cada barrido y **comparar** con el anterior para detectar
-  cambios ("ha aparecido un puerto nuevo en la cámara").
-- **Exportar** a CSV además de JSON.
-- **Panel web:** una pequeña web (tu terreno) donde ver todos los barridos juntos.
+- **Correlación de CVEs:** cruzar la versión de cada servicio con una base de CVEs.
+- **Panel web:** una web (tu terreno) donde ver todos los barridos y su histórico.
+- **Barrido programado:** un `cron` que lo lance solo cada X y te avise de novedades.
 
 ---
 
